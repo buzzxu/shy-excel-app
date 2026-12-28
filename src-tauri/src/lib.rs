@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
+mod export_publish;
+
 /// 唤起协议前缀（改名时只改这一处 + tauri.conf.json + 前端）。
 const DEEP_LINK_SCHEME: &str = "shyexport://";
 
@@ -156,14 +158,8 @@ async fn run_export(
         // 移动失败（极少见）就原地交付工作目录里的文件：返回 Err 会触发失败清理，删掉唯一的完整产物。
         let (path, is_dir) = if res.files.len() == 1 {
             let src = &res.files[0];
-            let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("xlsx");
-            let target = unique_path(&dl, &base_name, ext);
-            if move_file(src, &target).is_ok() {
-                let _ = std::fs::remove_dir(&work);
-                (target.to_string_lossy().into_owned(), false)
-            } else {
-                (src.to_string_lossy().into_owned(), false)
-            }
+            let path = export_publish::finalize_single_export(src, &dl, &work, &base_name);
+            (path.to_string_lossy().into_owned(), false)
         } else {
             (work.to_string_lossy().into_owned(), true)
         };
@@ -225,17 +221,6 @@ fn reveal_target(path: &Path) -> (PathBuf, bool) {
     (p, open)
 }
 
-/// 重名自动加序号：dir/base.ext → dir/base (2).ext → …
-fn unique_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
-    let mut p = dir.join(format!("{base}.{ext}"));
-    let mut n = 2;
-    while p.exists() {
-        p = dir.join(format!("{base} ({n}).{ext}"));
-        n += 1;
-    }
-    p
-}
-
 /// 新建本任务独占的工作目录：dl/<job 前8位>，重名加序号 dl/<name> (2) → …
 /// 只保留 `[A-Za-z0-9_-]`，`..`/绝对路径/盘符都逃不出 dl；用 `create_dir`（非 `_all`）确保目录是本次新建的，
 /// 失败时整删才不会误删用户已有目录或其它任务的文件。
@@ -260,20 +245,6 @@ fn create_work_dir(dl: &Path, job_id: &str) -> std::io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
-}
-
-/// 跨设备/普通移动：先 rename，失败则 copy+删源。copy 失败时删掉写了一半的 dst；
-/// copy 成功后删源失败仍算成功（dst 已完整）。
-fn move_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if std::fs::rename(src, dst).is_ok() {
-        return Ok(());
-    }
-    if let Err(e) = std::fs::copy(src, dst) {
-        let _ = std::fs::remove_file(dst);
-        return Err(e);
-    }
-    let _ = std::fs::remove_file(src);
-    Ok(())
 }
 
 fn reveal_file(file: &Path) -> std::io::Result<()> {

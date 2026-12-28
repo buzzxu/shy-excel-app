@@ -1,0 +1,33 @@
+name: export publication regression
+
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/src/export_publish.rs'
+      - 'src-tauri/src/lib.rs'
+      - '.github/workflows/export-publication-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publication:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test the real file publication module
+        shell: bash
+        run: |
+          rustc --edition=2021 --test src-tauri/src/export_publish.rs -o export-publication-tests.exe
+          ./export-publication-tests.exe
+      - name: Test the Tauri library on supported desktop platforms
+        if: runner.os != 'Linux'
+        run: cargo test --locked -p shy-export-app --lib
